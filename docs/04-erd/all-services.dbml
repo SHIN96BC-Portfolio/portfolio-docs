@@ -1,0 +1,958 @@
+Project msa_portfolio {
+  database_type: 'PostgreSQL'
+  Note: '''
+    # MSA Portfolio - Complete ERD
+    
+    13개 서비스 중 DB 사용: 10개 (PostgreSQL × 9 + MongoDB × 1)
+    DB 없음 (stateless): 3개 (edge-gateway, user-bff, admin-bff)
+    
+    ## 설계 원칙
+    - Database per Service
+    - 서비스 경계 넘는 FK 금지 (논리참조만)
+    - 같은 서비스 내 FK는 허용
+    - 비정규화로 성능 확보 (snapshot, denormalized counter)
+    - Outbox 패턴 전 서비스 적용
+    - 실서비스 수준의 추천/마케팅 알고리즘 인프라
+    
+    ## 색상 = 서비스 경계
+  '''
+}
+
+// =====================================================
+// 1. AUTH SERVICE (postgres-auth) - OAuth Provider
+// =====================================================
+TableGroup auth_service [color: #3498db] {
+  account
+  refresh_token
+  oauth_identity
+  oauth_client
+  oauth_authorization
+  auth_attempt
+  auth_outbox_events
+}
+
+Table account {
+  id uuid [pk, default: `gen_random_uuid()`]
+  email varchar(100) [unique, not null]
+  password_hash varchar(255) [note: 'nullable: OAuth-only users']
+  status varchar(20) [not null, default: 'ACTIVE', note: 'ACTIVE, SUSPENDED, DELETED']
+  email_verified boolean [default: false]
+  last_login_at timestamp
+  created_at timestamp [default: `now()`]
+  updated_at timestamp [default: `now()`]
+}
+
+Table refresh_token {
+  id bigserial [pk]
+  account_id uuid [not null, ref: > account.id]
+  token_hash varchar(255) [not null]
+  device_info varchar(255)
+  ip_address varchar(45)
+  expires_at timestamp [not null]
+  revoked boolean [default: false]
+  created_at timestamp [default: `now()`]
+}
+
+Table oauth_identity {
+  id bigserial [pk]
+  account_id uuid [not null, ref: > account.id]
+  provider varchar(20) [not null, note: 'KAKAO, GOOGLE']
+  provider_user_id varchar(100) [not null]
+  access_token text
+  refresh_token text
+  linked_at timestamp [default: `now()`]
+  Indexes {
+    (provider, provider_user_id) [unique]
+  }
+}
+
+Table oauth_client {
+  id bigserial [pk]
+  client_id uuid [unique, not null, default: `gen_random_uuid()`]
+  client_secret_hash varchar(255) [not null]
+  name varchar(100) [not null]
+  description text
+  redirect_uris jsonb [not null]
+  allowed_scopes jsonb [not null, note: '["read:profile", "read:email"]']
+  status varchar(20) [default: 'ACTIVE']
+  created_at timestamp [default: `now()`]
+  Note: 'OAuth Provider: external client registration'
+}
+
+Table oauth_authorization {
+  id bigserial [pk]
+  client_id uuid [not null, ref: > oauth_client.client_id]
+  account_id uuid [not null, ref: > account.id]
+  scopes jsonb [not null]
+  authorization_code_hash varchar(255)
+  access_token_hash varchar(255)
+  refresh_token_hash varchar(255)
+  expires_at timestamp
+  created_at timestamp [default: `now()`]
+  Note: 'OAuth Provider: granted permissions'
+}
+
+Table auth_attempt {
+  id bigserial [pk]
+  account_id uuid
+  email varchar(100)
+  success boolean [not null]
+  failure_reason varchar(50)
+  ip_address varchar(45)
+  user_agent varchar(500)
+  created_at timestamp [default: `now()`]
+}
+
+Table auth_outbox_events {
+  id uuid [pk, default: `gen_random_uuid()`]
+  aggregate_type varchar(50) [not null]
+  aggregate_id varchar(100) [not null]
+  event_type varchar(100) [not null]
+  event_version int [default: 1]
+  payload jsonb [not null]
+  trace_id varchar(100)
+  created_at timestamp [default: `now()`]
+  published_at timestamp
+}
+
+// =====================================================
+// 2. USER SERVICE (postgres-user)
+// =====================================================
+TableGroup user_service [color: #9b59b6] {
+  user_profile
+  follow_relation
+  user_suggestion
+  user_outbox_events
+}
+
+Table user_profile {
+  id bigserial [pk]
+  account_id uuid [unique, not null, note: 'Logical FK to auth.account.id']
+  nickname varchar(50) [unique, not null]
+  avatar_url varchar(500)
+  bio text
+  follower_count int [default: 0, note: 'Denormalized']
+  following_count int [default: 0, note: 'Denormalized']
+  post_count int [default: 0, note: 'Denormalized']
+  influencer_tier varchar(20) [note: 'NORMAL, RISING, INFLUENCER']
+  influencer_score decimal(10,2) [default: 0]
+  status varchar(20) [not null, default: 'ACTIVE']
+  created_at timestamp [default: `now()`]
+  updated_at timestamp [default: `now()`]
+}
+
+Table follow_relation {
+  id bigserial [pk]
+  follower_id bigint [not null, ref: > user_profile.id]
+  followee_id bigint [not null, ref: > user_profile.id]
+  created_at timestamp [default: `now()`]
+  Indexes {
+    (follower_id, followee_id) [unique]
+  }
+}
+
+Table user_suggestion {
+  user_id bigint [not null, ref: > user_profile.id]
+  suggested_user_id bigint [not null, ref: > user_profile.id]
+  suggestion_reason varchar(50) [note: 'COMMON_FOLLOWERS, SIMILAR_INTEREST']
+  score decimal(10,4)
+  calculated_at timestamp
+  Indexes {
+    (user_id, suggested_user_id) [pk]
+  }
+}
+
+Table user_outbox_events {
+  id uuid [pk]
+  aggregate_type varchar(50)
+  aggregate_id varchar(100)
+  event_type varchar(100)
+  payload jsonb
+  trace_id varchar(100)
+  created_at timestamp
+  published_at timestamp
+}
+
+// =====================================================
+// 3. COMMERCE SERVICE (postgres-commerce)
+// =====================================================
+TableGroup commerce_service [color: #2ecc71] {
+  product
+  product_category
+  product_variant
+  inventory
+  product_price_history
+  orders
+  order_item
+  payment
+  wishlist
+  cart_item
+  product_purchase_pattern
+  commerce_outbox_events
+  commerce_saga_instances
+  commerce_saga_step_history
+}
+
+Table product_category {
+  id bigserial [pk]
+  parent_id bigint [ref: > product_category.id]
+  name varchar(100) [not null]
+  path varchar(500) [note: 'e.g. fashion/women/dress']
+  display_order int
+}
+
+Table product {
+  id bigserial [pk]
+  brand_id bigint [note: 'Logical FK to fashion.brand.id']
+  category_id bigint [ref: > product_category.id]
+  name varchar(200) [not null]
+  description text
+  tags jsonb [note: 'Algorithm tags: ["dress","summer","casual"]']
+  color_codes jsonb
+  view_count bigint [default: 0]
+  purchase_count bigint [default: 0]
+  wishlist_count bigint [default: 0]
+  status varchar(20) [not null, default: 'ACTIVE']
+  created_at timestamp [default: `now()`]
+  updated_at timestamp [default: `now()`]
+}
+
+Table product_variant {
+  id bigserial [pk]
+  product_id bigint [not null, ref: > product.id]
+  sku varchar(50) [unique, not null]
+  size varchar(20)
+  color varchar(30)
+  price bigint [not null]
+  created_at timestamp [default: `now()`]
+}
+
+Table inventory {
+  id bigserial [pk]
+  variant_id bigint [unique, not null, ref: > product_variant.id]
+  available_qty int [not null, default: 0]
+  reserved_qty int [not null, default: 0]
+  version int [not null, default: 0, note: 'Optimistic lock']
+  updated_at timestamp [default: `now()`]
+}
+
+Table product_price_history {
+  id bigserial [pk]
+  variant_id bigint [not null, ref: > product_variant.id]
+  price bigint [not null]
+  effective_from timestamp [not null]
+  effective_to timestamp
+  changed_by varchar(50)
+  created_at timestamp [default: `now()`]
+  Note: 'For price drop alerts'
+}
+
+Table orders {
+  id bigserial [pk]
+  user_id uuid [not null, note: 'Logical FK']
+  user_nickname_snapshot varchar(50)
+  total_amount bigint [not null]
+  discount_amount bigint [default: 0]
+  point_used bigint [default: 0]
+  final_amount bigint [not null]
+  status varchar(20) [not null, note: 'PENDING, PAID, SHIPPED, COMPLETED, CANCELLED']
+  referral_type varchar(30) [note: 'ORGANIC, RECOMMENDATION, OOTD_TAG, AD']
+  referral_source_id varchar(100)
+  created_at timestamp [default: `now()`]
+  paid_at timestamp
+  shipped_at timestamp
+  completed_at timestamp
+}
+
+Table order_item {
+  id bigserial [pk]
+  order_id bigint [not null, ref: > orders.id]
+  variant_id bigint [not null]
+  product_id bigint [not null]
+  product_name_snapshot varchar(200)
+  quantity int [not null]
+  price_snapshot bigint [not null]
+}
+
+Table payment {
+  id bigserial [pk]
+  order_id bigint [unique, not null, ref: > orders.id]
+  method varchar(20) [not null, note: 'CARD, BANK_TRANSFER, POINT_ONLY']
+  amount bigint [not null]
+  status varchar(20) [not null]
+  external_payment_id varchar(100)
+  paid_at timestamp
+  refunded_at timestamp
+}
+
+Table wishlist {
+  id bigserial [pk]
+  user_id uuid [not null]
+  product_id bigint [not null, ref: > product.id]
+  notify_on_price_drop boolean [default: true]
+  notify_on_restock boolean [default: true]
+  target_price bigint [note: 'Notify when price below this']
+  added_at timestamp [default: `now()`]
+  Indexes {
+    (user_id, product_id) [unique]
+  }
+}
+
+Table cart_item {
+  id bigserial [pk]
+  user_id uuid [not null]
+  variant_id bigint [not null, ref: > product_variant.id]
+  quantity int [not null]
+  added_at timestamp [default: `now()`]
+  abandoned_notified_at timestamp [note: 'Last abandonment notification']
+  Indexes {
+    (user_id, variant_id) [unique]
+  }
+}
+
+Table product_purchase_pattern {
+  user_id uuid [not null]
+  product_id bigint [not null, ref: > product.id]
+  purchase_count int [not null, default: 0]
+  first_purchased_at timestamp
+  last_purchased_at timestamp
+  avg_purchase_interval_days int [note: 'Average days between purchases']
+  predicted_next_purchase_at timestamp
+  confidence_score decimal(3,2) [note: '0.0~1.0']
+  last_notified_at timestamp
+  updated_at timestamp [default: `now()`]
+  Indexes {
+    (user_id, product_id) [pk]
+  }
+  Note: 'Repurchase reminder algorithm input'
+}
+
+Table commerce_outbox_events {
+  id uuid [pk]
+  aggregate_type varchar(50)
+  aggregate_id varchar(100)
+  event_type varchar(100)
+  payload jsonb
+  trace_id varchar(100)
+  created_at timestamp
+  published_at timestamp
+}
+
+Table commerce_saga_instances {
+  saga_id uuid [pk]
+  saga_type varchar(50) [not null]
+  current_step varchar(50)
+  status varchar(20) [not null, note: 'STARTED, IN_PROGRESS, COMPLETED, COMPENSATING, FAILED']
+  payload jsonb [not null]
+  created_at timestamp
+  updated_at timestamp
+  Note: 'Saga Orchestrator state'
+}
+
+Table commerce_saga_step_history {
+  id uuid [pk]
+  saga_id uuid [ref: > commerce_saga_instances.saga_id]
+  step_name varchar(50) [not null]
+  status varchar(20) [not null]
+  request_payload jsonb
+  response_payload jsonb
+  executed_at timestamp
+}
+
+// =====================================================
+// 4. POINT SERVICE (postgres-point)
+// =====================================================
+TableGroup point_service [color: #e74c3c] {
+  point_account
+  point_transaction
+  point_reservation
+  point_earning_rule
+  point_outbox_events
+}
+
+Table point_account {
+  id bigserial [pk]
+  user_id uuid [unique, not null]
+  balance bigint [not null, default: 0]
+  total_earned bigint [not null, default: 0]
+  total_spent bigint [not null, default: 0]
+  version int [not null, default: 0, note: 'Optimistic lock']
+  tier varchar(20) [default: 'BRONZE']
+  created_at timestamp
+  updated_at timestamp
+}
+
+Table point_transaction {
+  id bigserial [pk]
+  account_id bigint [not null, ref: > point_account.id]
+  type varchar(20) [not null, note: 'EARNED, SPENT, RESERVED, RELEASED, EXPIRED, ADJUSTED']
+  amount bigint [not null]
+  balance_after bigint [not null]
+  source_type varchar(30) [not null, note: 'ORDER, SIGNUP_BONUS, OOTD_LIKE, INFLUENCER_BONUS']
+  source_id varchar(100)
+  saga_id uuid
+  description varchar(200)
+  expires_at timestamp [note: 'When earned points expire']
+  created_at timestamp [default: `now()`]
+  Note: 'Event Sourcing style - all changes recorded'
+}
+
+Table point_reservation {
+  id bigserial [pk]
+  account_id bigint [not null, ref: > point_account.id]
+  amount bigint [not null]
+  saga_id uuid [unique, not null]
+  status varchar(20) [not null, note: 'RESERVED, CONFIRMED, RELEASED, EXPIRED']
+  expires_at timestamp [not null]
+  created_at timestamp
+  updated_at timestamp
+  Note: 'Saga temporary reservation'
+}
+
+Table point_earning_rule {
+  id bigserial [pk]
+  rule_code varchar(50) [unique, not null, note: 'ORDER_1_PERCENT, SIGNUP_BONUS']
+  description varchar(200)
+  earn_rate decimal(5,4) [note: '0.01 = 1%']
+  fixed_amount bigint
+  max_per_day bigint
+  active boolean [default: true]
+  starts_at timestamp
+  ends_at timestamp
+}
+
+Table point_outbox_events {
+  id uuid [pk]
+  aggregate_type varchar(50)
+  aggregate_id varchar(100)
+  event_type varchar(100)
+  payload jsonb
+  trace_id varchar(100)
+  created_at timestamp
+  published_at timestamp
+}
+
+// =====================================================
+// 5. FASHION SERVICE (postgres-fashion)
+// =====================================================
+TableGroup fashion_service [color: #f39c12] {
+  brand
+  brand_follow
+  ootd
+  ootd_image
+  product_tag
+  ootd_like
+  ootd_comment
+  fashion_outbox_events
+}
+
+Table brand {
+  id bigserial [pk]
+  name varchar(100) [unique, not null]
+  description text
+  logo_url varchar(500)
+  verified boolean [default: false]
+  follower_count int [default: 0]
+  ootd_count int [default: 0]
+  created_at timestamp [default: `now()`]
+  updated_at timestamp [default: `now()`]
+}
+
+Table brand_follow {
+  id bigserial [pk]
+  user_id uuid [not null]
+  brand_id bigint [not null, ref: > brand.id]
+  created_at timestamp [default: `now()`]
+  Indexes {
+    (user_id, brand_id) [unique]
+  }
+}
+
+Table ootd {
+  id bigserial [pk]
+  author_id uuid [not null]
+  title varchar(200) [not null]
+  description text
+  style_tags jsonb [note: '["casual","street","minimal"]']
+  season varchar(20) [note: 'SPRING, SUMMER, FALL, WINTER']
+  likes_count int [default: 0]
+  view_count bigint [default: 0]
+  comment_count int [default: 0]
+  engagement_score decimal(10,4) [default: 0, note: 'Algorithm score']
+  status varchar(20) [default: 'ACTIVE']
+  created_at timestamp [default: `now()`]
+}
+
+Table ootd_image {
+  id bigserial [pk]
+  ootd_id bigint [not null, ref: > ootd.id]
+  image_url varchar(500) [not null]
+  display_order int [not null]
+}
+
+Table product_tag {
+  id bigserial [pk]
+  ootd_id bigint [not null, ref: > ootd.id]
+  product_id bigint [not null, note: 'Logical FK to commerce.product.id']
+  image_id bigint [ref: > ootd_image.id]
+  position_x decimal(5,2)
+  position_y decimal(5,2)
+  click_count int [default: 0]
+  purchase_count int [default: 0]
+  created_at timestamp [default: `now()`]
+  Note: 'Cross-domain collaboration: Fashion -> Commerce'
+}
+
+Table ootd_like {
+  id bigserial [pk]
+  ootd_id bigint [not null, ref: > ootd.id]
+  user_id uuid [not null]
+  created_at timestamp [default: `now()`]
+  Indexes {
+    (ootd_id, user_id) [unique]
+  }
+}
+
+Table ootd_comment {
+  id bigserial [pk]
+  ootd_id bigint [not null, ref: > ootd.id]
+  author_id uuid [not null]
+  parent_comment_id bigint [ref: > ootd_comment.id]
+  content text [not null]
+  created_at timestamp [default: `now()`]
+}
+
+Table fashion_outbox_events {
+  id uuid [pk]
+  aggregate_type varchar(50)
+  aggregate_id varchar(100)
+  event_type varchar(100)
+  payload jsonb
+  trace_id varchar(100)
+  created_at timestamp
+  published_at timestamp
+}
+
+// =====================================================
+// 6. SOCIAL SERVICE (postgres-social)
+// =====================================================
+TableGroup social_service [color: #1abc9c] {
+  post
+  post_like
+  comment
+  hashtag
+  post_hashtag
+  hashtag_usage_hourly
+  hashtag_co_occurrence
+  social_outbox_events
+}
+
+Table post {
+  id bigserial [pk]
+  author_id uuid [not null]
+  content text [not null]
+  image_urls jsonb [note: 'Array of image URLs']
+  likes_count int [default: 0]
+  comments_count int [default: 0]
+  view_count bigint [default: 0]
+  share_count int [default: 0]
+  engagement_score decimal(10,4) [default: 0]
+  status varchar(20) [default: 'ACTIVE']
+  created_at timestamp [default: `now()`]
+}
+
+Table post_like {
+  id bigserial [pk]
+  post_id bigint [not null, ref: > post.id]
+  user_id uuid [not null]
+  created_at timestamp [default: `now()`]
+  Indexes {
+    (post_id, user_id) [unique]
+  }
+}
+
+Table comment {
+  id bigserial [pk]
+  post_id bigint [not null, ref: > post.id]
+  author_id uuid [not null]
+  parent_comment_id bigint [ref: > comment.id]
+  content text [not null]
+  likes_count int [default: 0]
+  created_at timestamp [default: `now()`]
+}
+
+Table hashtag {
+  id bigserial [pk]
+  tag varchar(50) [unique, not null]
+  normalized_tag varchar(50) [not null]
+  category varchar(30)
+  status varchar(20) [default: 'ACTIVE', note: 'ACTIVE, BLOCKED, SPAM']
+  first_used_at timestamp [default: `now()`]
+  last_used_at timestamp
+}
+
+Table post_hashtag {
+  post_id bigint [not null, ref: > post.id]
+  hashtag_id bigint [not null, ref: > hashtag.id]
+  created_at timestamp [default: `now()`]
+  Indexes {
+    (post_id, hashtag_id) [pk]
+  }
+}
+
+Table hashtag_usage_hourly {
+  hashtag_id bigint [not null, ref: > hashtag.id]
+  hour_bucket timestamp [not null]
+  usage_count int [not null, default: 0]
+  unique_users_count int [not null, default: 0]
+  Indexes {
+    (hashtag_id, hour_bucket) [pk]
+  }
+  Note: 'Trending hashtag aggregation'
+}
+
+Table hashtag_co_occurrence {
+  hashtag_id bigint [not null, ref: > hashtag.id]
+  related_hashtag_id bigint [not null, ref: > hashtag.id]
+  co_count int [not null, default: 0]
+  last_calculated_at timestamp
+  Indexes {
+    (hashtag_id, related_hashtag_id) [pk]
+  }
+  Note: 'Related hashtag recommendation'
+}
+
+Table social_outbox_events {
+  id uuid [pk]
+  aggregate_type varchar(50)
+  aggregate_id varchar(100)
+  event_type varchar(100)
+  payload jsonb
+  trace_id varchar(100)
+  created_at timestamp
+  published_at timestamp
+}
+
+// =====================================================
+// 7. RECOMMENDATION SERVICE (postgres-recommendation)
+// =====================================================
+TableGroup recommendation_service [color: #e67e22] {
+  user_behavior_event
+  user_interest_profile
+  product_co_occurrence
+  ootd_co_occurrence
+  user_recommendation_cache
+  recommendation_experiment
+  user_experiment_assignment
+  influencer_metric
+  recommendation_outbox_events
+  recommendation_processed_events
+}
+
+Table user_behavior_event {
+  id bigserial [pk]
+  user_id uuid [not null]
+  event_type varchar(50) [not null, note: 'PRODUCT_VIEWED, OOTD_VIEWED, etc']
+  target_type varchar(30) [not null, note: 'PRODUCT, OOTD, POST, BRAND, HASHTAG']
+  target_id varchar(100) [not null]
+  session_id uuid
+  referrer_type varchar(30) [note: 'ORGANIC, RECOMMENDATION, SEARCH']
+  referrer_id varchar(100)
+  metadata jsonb
+  occurred_at timestamp [not null]
+  received_at timestamp [default: `now()`]
+  Note: 'Raw behavior events - partition by month recommended'
+}
+
+Table user_interest_profile {
+  user_id uuid [pk]
+  interest_scores jsonb [note: '{"fashion": 0.85, "tech": 0.42}']
+  favorite_brands jsonb
+  favorite_categories jsonb
+  favorite_hashtags jsonb
+  favorite_style_tags jsonb
+  price_range_min bigint
+  price_range_max bigint
+  price_range_preferred bigint
+  most_active_hour int
+  most_active_day_of_week int
+  avg_session_duration_seconds int
+  persona varchar(50) [note: 'ML classification result']
+  last_calculated_at timestamp
+  version int [default: 0]
+}
+
+Table product_co_occurrence {
+  product_id bigint [not null]
+  co_product_id bigint [not null]
+  co_type varchar(30) [not null, note: 'VIEWED_TOGETHER, BOUGHT_TOGETHER, TAGGED_TOGETHER']
+  co_count int [not null, default: 0]
+  confidence decimal(5,4)
+  last_calculated_at timestamp
+  Indexes {
+    (product_id, co_product_id, co_type) [pk]
+  }
+}
+
+Table ootd_co_occurrence {
+  ootd_id bigint [not null]
+  co_ootd_id bigint [not null]
+  co_type varchar(30) [not null]
+  co_count int [not null, default: 0]
+  last_calculated_at timestamp
+  Indexes {
+    (ootd_id, co_ootd_id, co_type) [pk]
+  }
+}
+
+Table user_recommendation_cache {
+  id bigserial [pk]
+  user_id uuid [not null]
+  recommendation_type varchar(50) [not null, note: 'HOME_FEED, RELATED_PRODUCTS, FOR_YOU_OOTD']
+  target_context varchar(100) [note: 'e.g. product_id for related_products']
+  items jsonb [not null]
+  algorithm_version varchar(20)
+  generated_at timestamp [default: `now()`]
+  expires_at timestamp [not null]
+  Indexes {
+    (user_id, recommendation_type, target_context) [unique]
+  }
+}
+
+Table recommendation_experiment {
+  id bigserial [pk]
+  experiment_name varchar(100) [unique, not null]
+  description text
+  variant_a varchar(50)
+  variant_b varchar(50)
+  traffic_split decimal(3,2) [note: '0.50 = 50:50']
+  status varchar(20) [note: 'DRAFT, RUNNING, COMPLETED']
+  starts_at timestamp
+  ends_at timestamp
+}
+
+Table user_experiment_assignment {
+  user_id uuid [not null]
+  experiment_id bigint [not null, ref: > recommendation_experiment.id]
+  variant varchar(50) [not null]
+  assigned_at timestamp [default: `now()`]
+  Indexes {
+    (user_id, experiment_id) [pk]
+  }
+}
+
+Table influencer_metric {
+  user_id uuid [pk]
+  follower_growth_rate decimal(10,4)
+  avg_engagement_rate decimal(10,4)
+  avg_ootd_likes decimal(10,2)
+  avg_post_likes decimal(10,2)
+  domain_influence jsonb [note: '{"fashion": 0.92, "lifestyle": 0.45}']
+  influence_score decimal(10,4)
+  tier varchar(20) [note: 'MICRO, MID, MACRO, MEGA']
+  last_calculated_at timestamp
+}
+
+Table recommendation_outbox_events {
+  id uuid [pk]
+  aggregate_type varchar(50)
+  aggregate_id varchar(100)
+  event_type varchar(100)
+  payload jsonb
+  trace_id varchar(100)
+  created_at timestamp
+  published_at timestamp
+}
+
+Table recommendation_processed_events {
+  event_id uuid [pk]
+  consumer_group varchar(100) [not null]
+  processed_at timestamp [default: `now()`]
+  Note: 'Idempotency guard'
+}
+
+// =====================================================
+// 8. NOTIFICATION SERVICE (postgres-notification)
+// =====================================================
+TableGroup notification_service [color: #95a5a6] {
+  notification
+  notification_template
+  marketing_campaign
+  notification_preference
+  campaign_conversion
+  notification_processed_events
+  notification_outbox_events
+}
+
+Table notification {
+  id bigserial [pk]
+  recipient_user_id uuid [not null]
+  channel varchar(20) [not null, note: 'EMAIL, WEBHOOK, IN_APP, PUSH']
+  category varchar(30) [not null, note: 'TRANSACTION, MARKETING, SOCIAL, SYSTEM']
+  template_id varchar(50)
+  subject varchar(200)
+  content text
+  status varchar(20) [not null, note: 'PENDING, SENT, FAILED, DLQ, OPENED, CLICKED']
+  campaign_id bigint
+  click_count int [default: 0]
+  opened_at timestamp
+  failure_reason text
+  retry_count int [default: 0]
+  sent_at timestamp
+  created_at timestamp [default: `now()`]
+}
+
+Table notification_template {
+  id bigserial [pk]
+  template_id varchar(50) [unique, not null]
+  channel varchar(20) [not null]
+  category varchar(30)
+  subject_template varchar(200)
+  body_template text
+  variables jsonb
+  active boolean [default: true]
+  created_at timestamp [default: `now()`]
+}
+
+Table marketing_campaign {
+  id bigserial [pk]
+  campaign_type varchar(50) [not null, note: 'REPURCHASE_REMINDER, PRICE_DROP, CART_ABANDONMENT, NEW_PRODUCT, INFLUENCER_BONUS, RESTOCK_ALERT']
+  target_user_id uuid [not null]
+  target_resource_type varchar(30)
+  target_resource_id varchar(100)
+  template_id varchar(50)
+  custom_data jsonb
+  scheduled_at timestamp [not null]
+  executed_at timestamp
+  status varchar(20) [not null, note: 'SCHEDULED, EXECUTING, SENT, CANCELLED, FAILED']
+  notification_id bigint [ref: > notification.id]
+  created_at timestamp [default: `now()`]
+  Note: 'Marketing automation campaigns'
+}
+
+Table notification_preference {
+  user_id uuid [not null]
+  channel varchar(20) [not null]
+  category varchar(30) [not null]
+  enabled boolean [default: true]
+  quiet_hours_start time
+  quiet_hours_end time
+  Indexes {
+    (user_id, channel, category) [pk]
+  }
+}
+
+Table campaign_conversion {
+  id bigserial [pk]
+  campaign_id bigint [not null, ref: > marketing_campaign.id]
+  conversion_type varchar(30) [note: 'OPENED, CLICKED, PURCHASED, IGNORED']
+  conversion_value bigint
+  occurred_at timestamp [default: `now()`]
+  Note: 'Campaign effectiveness measurement (Tier 2)'
+}
+
+Table notification_processed_events {
+  event_id uuid [pk]
+  consumer_group varchar(100) [not null]
+  processed_at timestamp [default: `now()`]
+}
+
+Table notification_outbox_events {
+  id uuid [pk]
+  aggregate_type varchar(50)
+  aggregate_id varchar(100)
+  event_type varchar(100)
+  payload jsonb
+  trace_id varchar(100)
+  created_at timestamp
+  published_at timestamp
+}
+
+// =====================================================
+// 9. MEDIA SERVICE (postgres-media)
+// =====================================================
+TableGroup media_service [color: #34495e] {
+  media_asset
+  media_usage
+  media_outbox_events
+}
+
+Table media_asset {
+  id bigserial [pk]
+  owner_user_id uuid [not null]
+  original_filename varchar(255)
+  s3_key varchar(500) [not null]
+  public_url varchar(500)
+  mime_type varchar(50)
+  size_bytes bigint
+  width int
+  height int
+  thumbnail_urls jsonb [note: '{"small":"...","medium":"...","large":"..."}']
+  status varchar(20) [not null, note: 'UPLOADING, PROCESSING, READY, DELETED']
+  created_at timestamp [default: `now()`]
+  deleted_at timestamp
+}
+
+Table media_usage {
+  id bigserial [pk]
+  asset_id bigint [not null, ref: > media_asset.id]
+  usage_type varchar(20) [not null, note: 'OOTD, POST, AVATAR, PRODUCT, BRAND_LOGO']
+  resource_id varchar(100) [not null]
+  created_at timestamp [default: `now()`]
+}
+
+Table media_outbox_events {
+  id uuid [pk]
+  aggregate_type varchar(50)
+  aggregate_id varchar(100)
+  event_type varchar(100)
+  payload jsonb
+  trace_id varchar(100)
+  created_at timestamp
+  published_at timestamp
+}
+
+// =====================================================
+// 10. ACTIVITY FEED SERVICE - MongoDB (Schema in comments)
+// =====================================================
+// 
+// MongoDB Collection: activities
+// {
+//   _id: ObjectId,
+//   userId: "uuid",
+//   type: "ORDER_CREATED" | "OOTD_POSTED" | "POST_LIKED" | "POINT_EARNED" |
+//         "FOLLOWED" | "PRODUCT_WISHLISTED" | "INFLUENCER_TIER_CHANGED",
+//   timestamp: ISODate,
+//   summary: "Denormalized text",
+//   metadata: { ... type-specific fields ... },
+//   visibility: "PUBLIC" | "PRIVATE" | "FOLLOWERS_ONLY",
+//   createdAt: ISODate,
+//   indexedAt: ISODate
+// }
+// 
+// Indexes:
+//   { userId: 1, timestamp: -1 }
+//   { userId: 1, type: 1, timestamp: -1 }
+//   { timestamp: 1 } TTL 1 year
+//
+// =====================================================
+
+// =====================================================
+// STATELESS SERVICES (No DB)
+// =====================================================
+// 
+// 11. edge-gateway: 
+//     - No persistence
+//     - Uses Redis for rate limiting
+//     - Calls auth-service for JWT validation
+// 
+// 12. user-bff:
+//     - No persistence
+//     - Orchestrates multiple services for REST API
+// 
+// 13. admin-bff:
+//     - No persistence  
+//     - GraphQL endpoint
+//     - DataLoader for N+1 prevention
+// 
+// =====================================================

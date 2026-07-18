@@ -13,10 +13,11 @@ ERD는 처음부터 완성형으로 설계하되, **구현은 Tier별로 점진�
 
 **목표**: 면접에서 어필할 수 있는 핵심 패턴 동작
 
-### 13개 서비스 골격
+### 14개 서비스 골격
 - [ ] 모든 서비스 Spring Boot 프로젝트 생성
 - [ ] docker-compose로 인프라 띄우기
-- [ ] PostgreSQL × 9 + MongoDB + Redis + Kafka
+- [ ] PostgreSQL × 10 + MongoDB + Redis + Kafka
+- [ ] content-service CMS API와 admin-bff/user-bff 연동
 
 ### 핵심 MSA 패턴
 - [ ] Database per Service

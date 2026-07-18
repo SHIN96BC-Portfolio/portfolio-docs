@@ -49,8 +49,13 @@ auth-service가 단순 JWT 발급기가 아닌, **외부 서비스가 우리 aut
 - 트렌딩
 
 ### Portfolio Content (포트폴리오 콘텐츠)
-content-service가 관리하는 정적 콘텐츠
-- 본인 소개 페이지
+content-service가 소유하는 CMS 콘텐츠
+- GNB(내비게이션 메뉴)
+- 슬롯별 배너
+- 소개·약관 등 정적 페이지
+- 홈 화면 섹션 구성
+
+관리자 화면은 `admin-bff` GraphQL로, 사용자 홈 조회 조합은 `user-bff`로 제공한다. 이미지 저장은 `media-service` 경계다.
 
 ## 페르소나
 

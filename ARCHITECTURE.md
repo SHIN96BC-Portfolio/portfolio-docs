@@ -25,6 +25,7 @@
 │  point-service      recommendation-service ⭐      │
 │  activity-feed (MongoDB)                           │
 │  notification-service   media-service              │
+│  content-service (CMS)                              │
 └────────────────────────────────────────────────────┘
 ```
 
@@ -33,7 +34,7 @@
 ### 1. Database per Service
 각 서비스가 자기 DB 인스턴스 소유. 서비스 경계를 넘는 FK 금지.
 
-- PostgreSQL × 9 (auth, user, commerce, point, fashion, social, recommendation, notification, media)
+- PostgreSQL × 10 (auth, user, commerce, point, fashion, social, recommendation, notification, media, content)
 - MongoDB × 1 (activity-feed)
 - Redis × 1 (분산 락, 캐시, 토큰 블랙리스트)
 

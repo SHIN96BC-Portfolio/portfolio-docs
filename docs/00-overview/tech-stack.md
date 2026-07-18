@@ -12,7 +12,7 @@
 - Gradle: Kotlin DSL로 빌드 스크립트 관리
 
 ## Database
-- **PostgreSQL 16**: 트랜잭션 도메인 (9개 인스턴스)
+- **PostgreSQL 16**: 트랜잭션 도메인 (10개 인스턴스, content 포함)
 - **MongoDB 7**: CQRS Read Model (activity-feed)
 - **Redis 7**: 분산 락, 캐시, 토큰 블랙리스트
 

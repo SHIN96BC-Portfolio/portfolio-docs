@@ -32,6 +32,11 @@
 - media_asset
 - 책임 서비스: media-service
 
+### 8. Content Context
+- navigation_menu, banner, static_page, home_section
+- 책임 서비스: content-service
+- 관리자용 쓰기 조합은 admin-bff, 사용자용 읽기 조합은 user-bff가 담당
+
 ## Context Map (논리적 관계)
 
 ```
@@ -84,6 +89,12 @@
 ### Engagement
 - **UserInterestProfile**: 사용자 관심사
 - **Activity**: 통합 활동 (MongoDB Document)
+
+### Content
+- **NavigationMenu**: 계층형 GNB 메뉴와 노출 순서·기간
+- **Banner**: 슬롯별 배너와 노출 순서·기간
+- **StaticPage**: slug 기반 정적 페이지와 발행 상태
+- **HomeSection**: 홈 화면 섹션 타입·순서·노출 설정
 
 ## 도메인 이벤트 (주요)
 

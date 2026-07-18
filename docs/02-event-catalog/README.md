@@ -13,6 +13,7 @@
 | recommendation.events | recommendation-service | 추천 결과 |
 | notification.events | notification-service | 알림 |
 | media.events | media-service | 미디어 |
+| content.events | content-service | CMS (예약, 이벤트 명세 미정) |
 | saga.commands | Saga Orchestrator | Saga 커맨드 |
 | saga.replies | Saga Participant | Saga 응답 |
 

@@ -4,7 +4,7 @@
 
 ## 🎯 핵심 어필
 
-- ✅ 13개 마이크로서비스 (Database per Service)
+- ✅ 14개 마이크로서비스 (Database per Service)
 - ✅ 이벤트 드리븐 아키텍처 (Apache Kafka)
 - ✅ **분산 트랜잭션 (Saga Pattern)** - 포인트로 주문하기
 - ✅ **CQRS** - 통합 활동 피드 (MongoDB)
@@ -32,7 +32,7 @@
 - 🗺️ [도메인 모델](./docs/00-overview/domain-model.md)
 - 📈 [구현 로드맵 (Tier별)](./docs/00-overview/evolution.md)
 
-### 서비스별 문서 (13개)
+### 서비스별 문서 (14개)
 
 | # | 서비스 | 핵심 책임 | 문서 |
 |---|--------|-----------|------|
@@ -49,6 +49,7 @@
 | 11 | activity-feed-service ⭐ | CQRS Read Model | [📄](./docs/01-services/activity-feed-service.md) |
 | 12 | notification-service ⭐ | 마케팅 자동화 | [📄](./docs/01-services/notification-service.md) |
 | 13 | media-service | S3 + 이미지 메타 | [📄](./docs/01-services/media-service.md) |
+| 14 | content-service | GNB, 배너, 정적 페이지, 홈 섹션 CMS | [📄](./docs/01-services/content-service.md) |
 
 ### 핵심 시나리오
 - 🔄 [Saga: 포인트로 주문하기](./docs/03-scenarios/01-order-with-points-saga.md)
@@ -70,11 +71,12 @@
 ### 의사결정 기록 (ADR)
 - [0001 기술 스택](./docs/adr/0001-tech-stack.md)
 - [0002 Database per Service](./docs/adr/0002-database-per-service.md)
-- [0003 처음부터 13개 서비스 분리](./docs/adr/0003-13-services-from-start.md)
+- [0003 처음부터 서비스 분리 (초기 13개)](./docs/adr/0003-13-services-from-start.md) — Superseded by 0008
 - [0004 auth-service를 OAuth Provider로](./docs/adr/0004-auth-as-oauth-provider.md)
 - [0005 MongoDB for CQRS Read Model](./docs/adr/0005-mongodb-for-cqrs.md)
 - [0006 recommendation-service 분리](./docs/adr/0006-recommendation-as-service.md)
 - [0007 구현 우선순위 (Tier)](./docs/adr/0007-implementation-tiers.md)
+- [0008 content-service를 CMS로 분리](./docs/adr/0008-content-service-as-cms.md)
 
 ## 🚀 시작하기
 

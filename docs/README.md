@@ -10,7 +10,7 @@ docs/
 │   ├── domain-model.md
 │   └── evolution.md
 │
-├── 01-services/           ← 서비스별 상세 (13개)
+├── 01-services/           ← 서비스별 상세 (14개)
 │   └── ...
 │
 ├── 02-event-catalog/      ← Kafka 이벤트 카탈로그

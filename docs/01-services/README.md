@@ -1,6 +1,6 @@
 # 서비스 인덱스
 
-## 13개 서비스 한눈에 보기
+## 14개 서비스 한눈에 보기
 
 | # | 서비스 | 책임 | DB | 포트 | 핵심 |
 |---|--------|------|-----|------|------|
@@ -17,6 +17,7 @@
 | 11 | [activity-feed-service](./activity-feed-service.md) | CQRS Read Model | mongodb | 8090 | ⭐ |
 | 12 | [notification-service](./notification-service.md) | 알림 + 마케팅 자동화 | postgres-notification | 8091 | ⭐ |
 | 13 | [media-service](./media-service.md) | S3 + 이미지 | postgres-media | 8092 | |
+| 14 | [content-service](./content-service.md) | GNB, 배너, 정적 페이지, 홈 섹션 CMS | postgres-content | 8093 | |
 
 ⭐ = 면접 핵심 어필 서비스
 
@@ -49,11 +50,12 @@
 - recommendation-service ⭐
 - activity-feed-service ⭐ (CQRS)
 
-### Supporting (2개)
+### Supporting (3개)
 공통 인프라 역할.
 
 - notification-service ⭐
 - media-service
+- content-service
 
 ## 의존 관계 (의존성 그래프)
 
@@ -62,7 +64,7 @@ edge-gateway
    ↓
 [user-bff, admin-bff]
    ↓ (동기)
-[auth, user, commerce, fashion, social, point, recommendation, ...]
+[auth, user, commerce, fashion, social, point, recommendation, content, ...]
    ↓ (이벤트)
 [activity-feed, notification, recommendation]
 ```

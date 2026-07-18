@@ -23,6 +23,7 @@
 | recommendation | [recommendation.png](./per-service/recommendation.png) |
 | notification | [notification.png](./per-service/notification.png) |
 | media | [media.png](./per-service/media.png) |
+| content | `all-services.dbml`에 스키마 포함 (이미지 미생성) |
 
 ## 설계 원칙
 

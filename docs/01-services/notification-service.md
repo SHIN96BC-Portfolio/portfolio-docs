@@ -20,14 +20,20 @@
 ## 데이터 모델
 
 ### 주요 테이블
-<!-- TODO: 핵심 테이블 한 줄씩 설명 -->
 
 | 테이블 | 설명 |
 |--------|------|
-| ... | ... |
+| `notification_template` | **`site_key`** + `template_id` UNIQUE. 채널·카테고리 템플릿 |
+| `notification` | 발송 이력·인박스. **`site_key`**, `idempotency_key` |
+| `marketing_campaign` | 마케팅 스케줄. **`site_key`**, 캠페인 멱등 키 |
+| `notification_preference` | PK `(user_id, site_key, channel, category)` — 앱별 수신 설정 |
+| `campaign_conversion` | 캠페인 전환 원장 (site는 campaign 경유) |
+| `outbox_events` / `processed_events` | Outbox·소비 멱등 |
+
+`site_key` ∈ `PORTFOLIO` | `COMMERCE` | `FASHION` | `SOCIAL` (NOTIF-03).  
+동일 계정이라도 commerce 인박스와 fashion 인박스는 분리된다.
 
 ### ERD
-- [전체 ERD - dbdiagram.io](https://dbdiagram.io/...) <!-- TODO -->
 - [DBML 코드](../04-erd/all-services.dbml)
 
 ## API

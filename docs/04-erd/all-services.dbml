@@ -3,7 +3,7 @@ Project msa_portfolio {
   Note: '''
     # MSA Portfolio - Complete ERD
     
-    13개 서비스 중 DB 사용: 10개 (PostgreSQL × 9 + MongoDB × 1)
+    14개 서비스 중 DB 사용: 11개 (PostgreSQL × 10 + MongoDB × 1)
     DB 없음 (stateless): 3개 (edge-gateway, user-bff, admin-bff)
     
     ## 설계 원칙
@@ -13,6 +13,8 @@ Project msa_portfolio {
     - 비정규화로 성능 확보 (snapshot, denormalized counter)
     - Outbox 패턴 전 서비스 적용
     - 실서비스 수준의 추천/마케팅 알고리즘 인프라
+    - CMS: draft/published 분리, locale(ko/en/ja), site_key(PORTFOLIO|COMMERCE|FASHION|SOCIAL), page_key+section_key 슬롯
+    - Notification: site_key 별 인박스·수신설정·캠페인
     
     ## 색상 = 서비스 경계
   '''
@@ -361,23 +363,41 @@ Table commerce_saga_step_history {
 
 // =====================================================
 // 4. POINT SERVICE (postgres-point)
+// 공용 지갑 + 유형별 lot (POINT-03/04/05)
 // =====================================================
 TableGroup point_service [color: #e74c3c] {
+  point_type
   point_account
   point_transaction
   point_reservation
+  point_cashout_request
   point_earning_rule
   point_outbox_events
+}
+
+Table point_type {
+  code varchar(30) [pk, note: 'PAID, EVENT, REVIEW, SIGNUP, INFLUENCER']
+  name varchar(100) [not null]
+  description varchar(200)
+  is_cashable boolean [not null, default: false, note: '캐시아웃 가능']
+  is_refundable boolean [not null, default: false, note: '주문취소 시 환급 가능']
+  spend_priority int [not null, default: 100, note: '사용 시 2차 정렬. 작을수록 우선']
+  default_expire_days int [note: 'NULL=무기한 기본']
+  active boolean [default: true]
+  created_at timestamp [default: `now()`]
+  updated_at timestamp [default: `now()`]
+  Note: '포인트 유형 마스터 (POINT-03)'
 }
 
 Table point_account {
   id bigserial [pk]
   user_id uuid [unique, not null]
-  balance bigint [not null, default: 0]
+  balance bigint [not null, default: 0, note: '총잔액. 가용=balance-예약-HOLDING출금']
   total_earned bigint [not null, default: 0]
   total_spent bigint [not null, default: 0]
   version int [not null, default: 0, note: 'Optimistic lock']
   tier varchar(20) [default: 'BRONZE']
+  status varchar(20) [not null, default: 'ACTIVE']
   created_at timestamp
   updated_at timestamp
 }
@@ -386,15 +406,20 @@ Table point_transaction {
   id bigserial [pk]
   account_id bigint [not null, ref: > point_account.id]
   type varchar(20) [not null, note: 'EARNED, SPENT, RESERVED, RELEASED, EXPIRED, ADJUSTED']
+  point_type_code varchar(30) [ref: > point_type.code, note: 'EARNED 필수']
   amount bigint [not null]
+  remaining_amount bigint [note: 'EARNED lot 잔여. FIFO/우선순위 소진']
   balance_after bigint [not null]
-  source_type varchar(30) [not null, note: 'ORDER, SIGNUP_BONUS, OOTD_LIKE, INFLUENCER_BONUS']
+  source_type varchar(30) [not null, note: 'ORDER, SIGNUP_BONUS, OOTD_LIKE, CASHOUT, ...']
   source_id varchar(100)
   saga_id uuid
   description varchar(200)
-  expires_at timestamp [note: 'When earned points expire']
+  expires_at timestamp [note: 'EARNED lot 만료']
   created_at timestamp [default: `now()`]
-  Note: 'Event Sourcing style - all changes recorded'
+  Note: '''
+    EARNED = 유형별 적립 lot.
+    사용 시 정렬(앱): expires_at ASC NULLS LAST, spend_priority ASC (POINT-04)
+  '''
 }
 
 Table point_reservation {
@@ -406,13 +431,28 @@ Table point_reservation {
   expires_at timestamp [not null]
   created_at timestamp
   updated_at timestamp
-  Note: 'Saga temporary reservation'
+  Note: 'Saga 임시 예약. lot 선택은 POINT-04'
+}
+
+Table point_cashout_request {
+  id bigserial [pk]
+  account_id bigint [not null, ref: > point_account.id]
+  amount bigint [not null]
+  status varchar(20) [not null, note: 'REQUESTED, HOLDING, PAID, CANCELLED, FAILED']
+  idempotency_key varchar(200) [unique, not null]
+  hold_expires_at timestamp
+  paid_at timestamp
+  failure_reason varchar(500)
+  created_at timestamp [default: `now()`]
+  updated_at timestamp [default: `now()`]
+  Note: '캐시아웃 홀드. is_cashable lot 만 (POINT-05)'
 }
 
 Table point_earning_rule {
   id bigserial [pk]
   rule_code varchar(50) [unique, not null, note: 'ORDER_1_PERCENT, SIGNUP_BONUS']
   description varchar(200)
+  point_type_code varchar(30) [not null, ref: > point_type.code]
   earn_rate decimal(5,4) [note: '0.01 = 1%']
   fixed_amount bigint
   max_per_day bigint
@@ -786,6 +826,8 @@ TableGroup notification_service [color: #95a5a6] {
 
 Table notification {
   id bigserial [pk]
+  idempotency_key varchar(300) [unique, not null]
+  site_key varchar(30) [not null, note: 'PORTFOLIO | COMMERCE | FASHION | SOCIAL']
   recipient_user_id uuid [not null]
   channel varchar(20) [not null, note: 'EMAIL, WEBHOOK, IN_APP, PUSH']
   category varchar(30) [not null, note: 'TRANSACTION, MARKETING, SOCIAL, SYSTEM']
@@ -804,7 +846,8 @@ Table notification {
 
 Table notification_template {
   id bigserial [pk]
-  template_id varchar(50) [unique, not null]
+  site_key varchar(30) [not null, note: 'PORTFOLIO | COMMERCE | FASHION | SOCIAL']
+  template_id varchar(50) [not null]
   channel varchar(20) [not null]
   category varchar(30)
   subject_template varchar(200)
@@ -812,10 +855,15 @@ Table notification_template {
   variables jsonb
   active boolean [default: true]
   created_at timestamp [default: `now()`]
+  Indexes {
+    (site_key, template_id) [unique]
+  }
 }
 
 Table marketing_campaign {
   id bigserial [pk]
+  idempotency_key varchar(300) [unique, not null]
+  site_key varchar(30) [not null, note: 'PORTFOLIO | COMMERCE | FASHION | SOCIAL']
   campaign_type varchar(50) [not null, note: 'REPURCHASE_REMINDER, PRICE_DROP, CART_ABANDONMENT, NEW_PRODUCT, INFLUENCER_BONUS, RESTOCK_ALERT']
   target_user_id uuid [not null]
   target_resource_type varchar(30)
@@ -827,18 +875,19 @@ Table marketing_campaign {
   status varchar(20) [not null, note: 'SCHEDULED, EXECUTING, SENT, CANCELLED, FAILED']
   notification_id bigint [ref: > notification.id]
   created_at timestamp [default: `now()`]
-  Note: 'Marketing automation campaigns'
+  Note: 'Marketing automation campaigns (site_key 별)'
 }
 
 Table notification_preference {
   user_id uuid [not null]
+  site_key varchar(30) [not null, note: 'PORTFOLIO | COMMERCE | FASHION | SOCIAL']
   channel varchar(20) [not null]
   category varchar(30) [not null]
   enabled boolean [default: true]
   quiet_hours_start time
   quiet_hours_end time
   Indexes {
-    (user_id, channel, category) [pk]
+    (user_id, site_key, channel, category) [pk]
   }
 }
 
@@ -896,9 +945,10 @@ Table media_asset {
 Table media_usage {
   id bigserial [pk]
   asset_id bigint [not null, ref: > media_asset.id]
-  usage_type varchar(20) [not null, note: 'OOTD, POST, AVATAR, PRODUCT, BRAND_LOGO']
-  resource_id varchar(100) [not null]
+  usage_type varchar(20) [not null, note: 'OOTD, POST, AVATAR, PRODUCT, BRAND_LOGO, BANNER']
+  resource_id varchar(100) [not null, note: 'Logical FK (banner.id 등). cross-service FK 없음']
   created_at timestamp [default: `now()`]
+  released_at timestamp [note: 'detach 시각. NULL=활성 usage']
 }
 
 Table media_outbox_events {
@@ -914,6 +964,8 @@ Table media_outbox_events {
 
 // =====================================================
 // 10. CONTENT SERVICE (postgres-content)
+// CMS-01 draft/published · CMS-02 page_key+section_key · CMS-03 locale
+// FE 계약: HomeSectionGetRes / SectionConfig (MSW mock 과 동일)
 // =====================================================
 TableGroup content_service [color: #16a085] {
   navigation_menu
@@ -925,25 +977,31 @@ TableGroup content_service [color: #16a085] {
 }
 
 Table navigation_menu {
-  id uuid [pk]
+  id uuid [pk, default: `gen_random_uuid()`]
+  site_key varchar(30) [not null, default: 'PORTFOLIO', note: 'PORTFOLIO | COMMERCE | FASHION | SOCIAL']
   parent_id uuid [ref: > navigation_menu.id]
   name varchar(100) [not null]
-  link_url varchar(500)
+  link_url varchar(500) [note: 'FE Gnb.path 에 매핑']
   display_order int [not null, default: 0]
+  locale varchar(10) [not null, default: 'ko', note: 'ko | en | ja']
   is_active boolean [not null, default: true]
   starts_at timestamp
   ends_at timestamp
   created_at timestamp [not null, default: `now()`]
   updated_at timestamp [not null, default: `now()`]
+  Note: '계층형 GNB. site_key 별 (CMS-04). FE mock: portfolio-navigation.*.ts'
 }
 
 Table banner {
-  id uuid [pk]
+  id uuid [pk, default: `gen_random_uuid()`]
+  site_key varchar(30) [not null, default: 'PORTFOLIO', note: 'PORTFOLIO | COMMERCE | FASHION | SOCIAL']
   slot varchar(50) [not null, note: 'HOME_MAIN, HOME_SUB 등']
   title varchar(200) [not null]
-  image_url varchar(500) [not null]
+  media_asset_id bigint [not null, note: 'Logical FK to media.media_asset.id. media_usage(BANNER) 필수']
+  image_url varchar(500) [not null, note: 'attach 시점 public_url 스냅샷']
   link_url varchar(500)
   display_order int [not null, default: 0]
+  locale varchar(10) [not null, default: 'ko', note: 'ko | en | ja']
   is_active boolean [not null, default: true]
   starts_at timestamp
   ends_at timestamp
@@ -952,42 +1010,76 @@ Table banner {
 }
 
 Table static_page {
-  id uuid [pk]
-  slug varchar(100) [unique, not null, note: 'about, terms 등']
-  title varchar(200) [not null]
-  body text [not null, note: 'Markdown 또는 HTML']
+  id uuid [pk, default: `gen_random_uuid()`]
+  site_key varchar(30) [not null, default: 'PORTFOLIO', note: 'PORTFOLIO | COMMERCE | FASHION | SOCIAL']
+  slug varchar(100) [not null, note: 'URL 식별자. site_key·locale 과 UNIQUE']
+  page_key varchar(50) [note: 'ABOUT, CAREER, TERMS, PRIVACY, FAQ. NULL 허용']
+  locale varchar(10) [not null, default: 'ko', note: 'ko | en | ja']
+  draft_title varchar(200) [not null, note: 'Admin preview']
+  draft_body text [not null, note: 'Admin preview Markdown/HTML']
+  published_title varchar(200) [note: '공개 API 스냅샷']
+  published_body text [note: 'publish 시 draft_body 복사']
+  version int [not null, default: 0, note: 'publish 마다 +1']
   is_published boolean [not null, default: false]
   published_at timestamp
   created_at timestamp [not null, default: `now()`]
   updated_at timestamp [not null, default: `now()`]
+  Indexes {
+    (site_key, slug, locale) [unique]
+    (site_key, page_key, locale) [unique]
+  }
+  Note: 'CMS-01: draft=미리보기, published=공개. CMS-04: site_key'
 }
 
 Table home_section {
-  id uuid [pk]
-  section_type varchar(50) [not null, note: 'BANNER, RECOMMENDED_PRODUCTS, FEED, OOTD 등']
-  title varchar(200)
+  id uuid [pk, default: `gen_random_uuid()`]
+  site_key varchar(30) [not null, default: 'PORTFOLIO', note: 'PORTFOLIO | COMMERCE | FASHION | SOCIAL']
+  page_key varchar(50) [not null, default: 'HOME', note: 'HOME | ABOUT | CAREER | PROJECTS']
+  section_key varchar(100) [not null, note: '페이지 내 슬롯 ID. 예: hero, project-grid, skills']
+  section_type varchar(50) [not null, note: 'HERO, MARKDOWN, PROJECT_GRID, TIMELINE, CUSTOM, RESUME_PROJECT, BANNER, FEED, OOTD, ...']
+  locale varchar(10) [not null, default: 'ko', note: 'ko | en | ja']
+  draft_title varchar(200) [note: 'Admin preview']
+  draft_config jsonb [note: 'SectionConfig JSON (FE 계약)']
+  draft_config_schema_version int [not null, default: 1]
+  published_title varchar(200) [note: 'Public API → FE title']
+  published_config jsonb [note: 'Public API → FE config']
+  published_config_schema_version int
+  version int [not null, default: 0, note: 'publish 마다 +1']
+  published_at timestamp
   display_order int [not null, default: 0]
   is_active boolean [not null, default: true]
-  config jsonb [note: '노출 개수, 대상 콘텐츠 ID 등']
   starts_at timestamp
   ends_at timestamp
   created_at timestamp [not null, default: `now()`]
   updated_at timestamp [not null, default: `now()`]
+  Indexes {
+    (site_key, page_key, section_key, locale) [unique]
+    (site_key, page_key, display_order, locale) [unique]
+  }
+  Note: '''
+    CMS-01/02/04. Public API 는 published_* 만 반환.
+    FE HomeSectionGetRes: id, pageKey, sectionKey, sectionType, title, config, configSchemaVersion, displayOrder, isActive
+    CUSTOM 슬롯은 section_key 로 config shape 구분 (skills | licenses | education | contact)
+  '''
 }
 
 Table content_processed_events {
-  event_id uuid [pk]
+  event_id uuid [not null]
   consumer_group varchar(100) [not null]
   processed_at timestamp [not null, default: `now()`]
+  Indexes {
+    (event_id, consumer_group) [pk]
+  }
+  Note: 'COMMON-01: (event_id, consumer_group) 복합 PK'
 }
 
 Table content_outbox_events {
-  id uuid [pk]
+  id uuid [pk, note: 'DomainEvent.eventId 와 동일. DEFAULT gen_random_uuid() 금지 (COMMON-02)']
   aggregate_type varchar(50) [not null]
   aggregate_id varchar(100) [not null]
   event_type varchar(100) [not null]
   event_version int [not null, default: 1]
-  payload jsonb [not null]
+  payload jsonb [not null, note: '최상위 eventId 가 id 와 일치']
   trace_id varchar(100)
   created_at timestamp [not null, default: `now()`]
   published_at timestamp

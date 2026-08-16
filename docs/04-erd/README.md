@@ -22,8 +22,10 @@
 | social | [social.png](./per-service/social.png) |
 | recommendation | [recommendation.png](./per-service/recommendation.png) |
 | notification | [notification.png](./per-service/notification.png) |
-| media | [media.png](./per-service/media.png) |
-| content | `all-services.dbml`에 스키마 포함 (이미지 미생성) |
+| media | [media.png](./per-service/media.png) — `media_usage.usage_type`에 `BANNER`, `released_at` 포함 |
+| content | `all-services.dbml`에 CMS-01/02/03 반영 (draft/published, locale, page_key·section_key). 이미지 미생성 |
+
+FE 포트폴리오 CMS 계약·seed 갭은 [content-service.md](../01-services/content-service.md) 참고.
 
 ## 설계 원칙
 

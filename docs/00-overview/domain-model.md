@@ -21,7 +21,7 @@
 - 책임 서비스: social-service
 
 ### 5. Reward Context
-- point_account, point_transaction
+- point_account (공용 지갑), point_type, point_transaction(유형별 lot), point_cashout_request
 - 책임 서비스: point-service
 
 ### 6. Engagement Context
@@ -34,8 +34,15 @@
 
 ### 8. Content Context
 - navigation_menu, banner, static_page, home_section
+- **site_key** (`PORTFOLIO`/`COMMERCE`/`FASHION`/`SOCIAL`), locale(`ko`/`en`/`ja`), draft/published 분리, page_key+section_key 슬롯
 - 책임 서비스: content-service
 - 관리자용 쓰기 조합은 admin-bff, 사용자용 읽기 조합은 user-bff가 담당
+- FE(포트폴리오)는 `HomeSection` / `SectionConfig` 계약으로 public 섹션을 소비 (MSW mock → 추후 user-bff)
+
+### 9. Notification Context (사이트별 인박스)
+- notification, notification_template, marketing_campaign, notification_preference
+- **site_key**로 앱별 인박스·수신설정·캠페인 분리 (계정은 auth 공유)
+- 책임 서비스: notification-service
 
 ## Context Map (논리적 관계)
 
@@ -84,17 +91,25 @@
 - **Hashtag**: 해시태그
 
 ### Reward
-- **PointAccount**: 포인트 잔액
+- **PointAccount**: 사용자 공용 지갑 (총잔액)
+- **PointType**: 유형 마스터 (`is_cashable`, `is_refundable`, `spend_priority`)
+- **PointTransaction**: EARNED lot(유형·만료·잔여) + 사용/만료 원장. 사용 시 앱이 만료→우선순위로 선택
+- **PointCashoutRequest**: 캐시아웃 홀드
+- **PointReservation**: 주문 Saga 예약
 
 ### Engagement
 - **UserInterestProfile**: 사용자 관심사
 - **Activity**: 통합 활동 (MongoDB Document)
 
 ### Content
-- **NavigationMenu**: 계층형 GNB 메뉴와 노출 순서·기간
-- **Banner**: 슬롯별 배너와 노출 순서·기간
-- **StaticPage**: slug 기반 정적 페이지와 발행 상태
-- **HomeSection**: 홈 화면 섹션 타입·순서·노출 설정
+- **NavigationMenu**: 계층형 GNB (`site_key`, `locale`, `link_url`, 노출 순서·기간)
+- **Banner**: 슬롯별 배너 (`site_key`, `media_asset_id` 논리 참조 + URL 스냅샷)
+- **StaticPage**: `site_key`+`slug`+`locale` 정적 페이지. draft/published 본문·`page_key`·version
+- **HomeSection**: 사이트·페이지별 섹션 슬롯 (`site_key`+`page_key`+`section_key`+`locale`). draft/published config
+
+### Notification
+- **Notification** / **NotificationPreference**: `site_key`별 인박스·수신 설정
+- **MarketingCampaign**: `site_key`별 마케팅 스케줄
 
 ## 도메인 이벤트 (주요)
 

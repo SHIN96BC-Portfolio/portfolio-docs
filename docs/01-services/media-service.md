@@ -20,14 +20,19 @@
 ## 데이터 모델
 
 ### 주요 테이블
-<!-- TODO: 핵심 테이블 한 줄씩 설명 -->
 
 | 테이블 | 설명 |
 |--------|------|
-| ... | ... |
+| `media_asset` | 업로드 자산. S3 key, public_url, 썸네일, status (`UPLOADING`→`READY`) |
+| `media_usage` | attach/detach 원장. `usage_type` + `resource_id` 논리 참조. `released_at` NULL이면 활성 |
+| `outbox_events` | Transactional outbox |
+| `processed_events` | 소비 멱등 원장 |
+
+`usage_type`: `OOTD`, `POST`, `AVATAR`, `PRODUCT`, `BRAND_LOGO`, **`BANNER`** (content-service 배너 attach)
+
+content-service `banner.media_asset_id`는 이 서비스 `media_asset.id`에 대한 논리 FK이며, attach 시 `media_usage(BANNER, banner.id)` 등록이 필요하다.
 
 ### ERD
-- [전체 ERD - dbdiagram.io](https://dbdiagram.io/...) <!-- TODO -->
 - [DBML 코드](../04-erd/all-services.dbml)
 
 ## API
